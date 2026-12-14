@@ -1,0 +1,229 @@
+name: AROME a R2
+
+# Genera els mapes AROME amb els scripts privats i els puja xifrats a R2.
+# El servidor de TEMPESTES.CAT els agafa de R2 i decideix qui els pot veure.
+#
+# Repositori PÚBLIC: tot el que s'imprimeix aquí ho pot llegir qualsevol.
+#  - Els scripts i la clau de l'API només existeixen dins de la màquina de GitHub.
+#  - Els fitxers entre feines van xifrats amb ARTIFACT_KEY (que no surt enlloc més)
+#    i s'esborren al cap d'un dia.
+#  - Els errors de Python només mostren el missatge, no el codi.
+#  - Només s'engega per horari o a mà: mai per pull requests de fora.
+
+on:
+  workflow_dispatch:
+  # Horari desactivat fins que hi hagi tots els secrets i una primera prova a mà bona.
+  # Per activar-lo, treu els # de les dues línies següents.
+  # schedule:
+  #   - cron: '20 4,10,16,22 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: arome
+  cancel-in-progress: false
+
+env:
+  PYTHONUNBUFFERED: "1"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  ISOLINIES_DERIVATS: "suau"
+
+jobs:
+  # ═══════════════════════ Superfície i outlooks ═══════════════════════
+  png_sfc:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      IMATGES_DIR: ${{ github.workspace }}/out/imatges
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: .github }
+      - uses: ./.github/actions/preparar
+        with:
+          token: ${{ secrets.SCRIPTS_TOKEN }}
+          api_key: ${{ secrets.AROME_API_KEY }}
+          paquets: numpy requests tifffile scipy xarray cfgrib eccodes meteofetch matplotlib pillow shapely pyproj cartopy
+      - name: Generar SFC
+        run: |
+          mkdir -p "$IMATGES_DIR"
+          cd scripts
+          for s in arome_sfc_png.py outbrakpngs.py; do
+            sed -i -E 's|^IMATGES_DIR = .*|IMATGES_DIR = Path(os.environ["IMATGES_DIR"])|' "$s"
+          done
+          bash ../.github/executar.sh arome_sfc_png.py
+      - name: Generar outlooks (opcional)
+        continue-on-error: true
+        run: cd scripts && bash ../.github/executar.sh outbrakpngs.py
+      - name: Comprovar
+        run: '[ -f "$IMATGES_DIR/manifest.json" ] || { echo "Falta manifest.json"; exit 1; }'
+      - name: Empaquetar xifrat
+        env: { ARTIFACT_KEY: '${{ secrets.ARTIFACT_KEY }}' }
+        run: bash .github/paquet.sh tancar "$IMATGES_DIR" sfc.enc
+      - uses: actions/upload-artifact@v4
+        with: { name: sfc, path: sfc.enc, retention-days: 1, compression-level: 0 }
+
+  # ═══════════════════════ Nivells (3D) ═══════════════════════
+  png_3d:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      IMATGES_DIR: ${{ github.workspace }}/out/imatges
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: .github }
+      - uses: ./.github/actions/preparar
+        with:
+          token: ${{ secrets.SCRIPTS_TOKEN }}
+          api_key: ${{ secrets.AROME_API_KEY }}
+          paquets: numpy requests scipy xarray cfgrib eccodes meteofetch matplotlib pillow msgpack
+      - name: Generar 3D
+        run: |
+          mkdir -p "$IMATGES_DIR"
+          cd scripts
+          sed -i -E 's|^IMATGES_DIR = .*|IMATGES_DIR = Path(os.environ["IMATGES_DIR"])|' arome_3dpng.py
+          bash ../.github/executar.sh arome_3dpng.py
+      - name: Empaquetar xifrat
+        env: { ARTIFACT_KEY: '${{ secrets.ARTIFACT_KEY }}' }
+        run: bash .github/paquet.sh tancar "$IMATGES_DIR" 3d.enc
+      - uses: actions/upload-artifact@v4
+        with: { name: 3d, path: 3d.enc, retention-days: 1, compression-level: 0 }
+
+  # ═══════════════════════ Derivats (opcional) ═══════════════════════
+  png_derivats:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    continue-on-error: true
+    env:
+      IMATGES_DIR: ${{ github.workspace }}/out/imatges
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: .github }
+      - uses: ./.github/actions/preparar
+        with:
+          token: ${{ secrets.SCRIPTS_TOKEN }}
+          api_key: ${{ secrets.AROME_API_KEY }}
+          paquets: numpy requests scipy xarray cfgrib eccodes meteofetch matplotlib pillow tifffile
+      - name: Generar derivats
+        run: |
+          mkdir -p "$IMATGES_DIR"
+          cd scripts
+          bash ../.github/executar.sh arome_derivats_png.py --isolinies "$ISOLINIES_DERIVATS"
+      - name: Comprovar
+        run: '[ -f "$IMATGES_DIR/manifest.json" ] || { echo "Falta manifest.json dels derivats"; exit 1; }'
+      - name: Empaquetar xifrat
+        env: { ARTIFACT_KEY: '${{ secrets.ARTIFACT_KEY }}' }
+        run: bash .github/paquet.sh tancar "$IMATGES_DIR" derivats.enc
+      - uses: actions/upload-artifact@v4
+        with: { name: derivats, path: derivats.enc, retention-days: 1, compression-level: 0 }
+
+  # ═══════════════════════ Manifest i info del run ═══════════════════════
+  manifest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    needs: [png_sfc, png_3d]
+    env:
+      IMATGES_DIR: ${{ github.workspace }}/out/imatges
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: .github }
+      - uses: ./.github/actions/preparar
+        with:
+          token: ${{ secrets.SCRIPTS_TOKEN }}
+          api_key: ${{ secrets.AROME_API_KEY }}
+          paquets: requests
+      - uses: actions/download-artifact@v4
+        with: { pattern: '{sfc,3d}', path: art, merge-multiple: true }
+      - name: Desxifrar
+        env: { ARTIFACT_KEY: '${{ secrets.ARTIFACT_KEY }}' }
+        run: |
+          bash .github/paquet.sh obrir art/sfc.enc "$IMATGES_DIR"
+          bash .github/paquet.sh obrir art/3d.enc "$IMATGES_DIR"
+      - name: Generar manifest i info_run
+        run: |
+          cd scripts
+          for s in generar_manifestpngs.py info.py; do
+            sed -i -E 's|^IMATGES_DIR = .*|IMATGES_DIR = Path(os.environ["IMATGES_DIR"])|' "$s"
+          done
+          bash ../.github/executar.sh generar_manifestpngs.py
+          bash ../.github/executar.sh info.py || echo "info.py ha fallat (es continua)"
+      - name: Empaquetar xifrat
+        env: { ARTIFACT_KEY: '${{ secrets.ARTIFACT_KEY }}' }
+        run: |
+          mkdir -p /tmp/manifest
+          for f in manifest.json info_run.json manifest_outlook.json; do
+            [ -f "$IMATGES_DIR/$f" ] && cp "$IMATGES_DIR/$f" /tmp/manifest/
+          done
+          bash .github/paquet.sh tancar /tmp/manifest manifest.enc
+      - uses: actions/upload-artifact@v4
+        with: { name: manifest, path: manifest.enc, retention-days: 1, compression-level: 0 }
+
+  # ═══════════════════════ Xifrar i pujar a R2 ═══════════════════════
+  publicar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    needs: [png_sfc, png_3d, png_derivats, manifest]
+    if: ${{ always() && needs.png_sfc.result == 'success' && needs.png_3d.result == 'success' && needs.manifest.result == 'success' }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: .github }
+      - uses: actions/download-artifact@v4
+        with: { path: art, merge-multiple: true }
+      - name: Desxifrar els paquets
+        env: { ARTIFACT_KEY: '${{ secrets.ARTIFACT_KEY }}' }
+        run: |
+          NE=/tmp/publicar/ne; DER=/tmp/publicar/der
+          bash .github/paquet.sh obrir art/sfc.enc "$NE"
+          bash .github/paquet.sh obrir art/3d.enc "$NE"
+          bash .github/paquet.sh obrir art/manifest.enc "$NE"
+          if [ -f art/derivats.enc ]; then bash .github/paquet.sh obrir art/derivats.enc "$DER"; fi
+          rm -rf art
+      - name: Xifrar per al visor
+        env: { KEY: '${{ secrets.ENCRYPT_KEY }}' }
+        run: |
+          # info_run.json va sense xifrar (és públic); la resta amb la clau del visor
+          [ -f /tmp/publicar/ne/info_run.json ] && mv /tmp/publicar/ne/info_run.json /tmp/publicar/info_run.json
+          for d in /tmp/publicar/ne /tmp/publicar/der; do
+            [ -d "$d" ] || continue
+            find "$d" -type f ! -name '*.enc' -print0 | xargs -0 -P 4 -I{} sh -c \
+              'openssl enc -aes-256-cbc -salt -pass env:KEY -in "$1" -out "$1.enc" && rm "$1"' _ {}
+          done
+          [ -f /tmp/publicar/info_run.json ] && mv /tmp/publicar/info_run.json /tmp/publicar/ne/
+          echo "Fitxers AROME: $(find /tmp/publicar/ne -type f | wc -l)"
+          echo "Fitxers derivats: $(find /tmp/publicar/der -type f 2>/dev/null | wc -l)"
+      - name: Instal·lar rclone
+        run: curl -fsSL https://rclone.org/install.sh | sudo bash > /dev/null
+      - name: Pujar a R2 (substitueix el run anterior)
+        env:
+          RCLONE_CONFIG_R2_TYPE: s3
+          RCLONE_CONFIG_R2_PROVIDER: Cloudflare
+          RCLONE_CONFIG_R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          RCLONE_CONFIG_R2_ENDPOINT: https://${{ secrets.CLOUDFLARE_ACCOUNT_ID }}.r2.cloudflarestorage.com
+          RCLONE_CONFIG_R2_NO_CHECK_BUCKET: "true"
+          BUCKET: ${{ secrets.R2_BUCKET }}
+        run: |
+          # "sync" deixa a R2 exactament el run nou i esborra el que ja no hi és,
+          # perquè l'espai no creixi. Si el run ha sortit massa petit, no s'esborra res.
+          pujar() {
+            local origen="$1" desti="$2" n
+            n=$(find "$origen" -type f | wc -l)
+            if [ "$n" -lt 50 ]; then
+              echo "Només $n fitxers a $desti: es copien sense esborrar els vells"
+              rclone copy "$origen" "r2:$BUCKET/$desti" --transfers 32 --checkers 16 --stats-one-line --stats 60s
+            else
+              rclone sync "$origen" "r2:$BUCKET/$desti" --delete-after --transfers 32 --checkers 16 --stats-one-line --stats 60s
+            fi
+          }
+          pujar /tmp/publicar/ne arome/web_data_NE/imatges
+          if [ -d /tmp/publicar/der ]; then pujar /tmp/publicar/der arome/web_data_derivats/imatges; fi
+
+  # GitHub atura els horaris dels repositoris públics sense canvis durant 60 dies.
+  mantenir_actiu:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - env: { GH_TOKEN: '${{ github.token }}' }
+        run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/arome.yml/enable" --silent
