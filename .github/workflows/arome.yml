@@ -7,8 +7,6 @@ on:
         description: 'Hores de previsió (buit = 51). Per a proves ràpides, p. ex. 15'
         required: false
         default: ''
-  schedule:
-    - cron: '20 4,10,16,22 * * *'
 
 permissions:
   contents: read
@@ -211,12 +209,3 @@ jobs:
           }
           pujar /tmp/publicar/ne arome/web_data_NE/imatges
           if [ -d /tmp/publicar/der ]; then pujar /tmp/publicar/der arome/web_data_derivats/imatges; fi
-
-  mantenir_actiu:
-    if: github.event_name == 'schedule'
-    runs-on: ubuntu-latest
-    permissions:
-      actions: write
-    steps:
-      - env: { GH_TOKEN: '${{ github.token }}' }
-        run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/arome.yml/enable" --silent
