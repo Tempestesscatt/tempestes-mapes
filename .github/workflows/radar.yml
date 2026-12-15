@@ -1,0 +1,87 @@
+name: Radar a R2
+
+on:
+  workflow_dispatch:
+    inputs:
+      max_nous:
+        description: 'Frames nous com a màxim (6 normal; 72 per omplir 12 hores)'
+        required: false
+        default: '6'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: radar
+  cancel-in-progress: false
+
+env:
+  PYTHONUNBUFFERED: "1"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  DESTI: arome/web_data_radar/imatges
+
+jobs:
+  radar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      RADAR_OUT_DIR: ${{ github.workspace }}/out
+      RCLONE_CONFIG_R2_TYPE: s3
+      RCLONE_CONFIG_R2_PROVIDER: Cloudflare
+      RCLONE_CONFIG_R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      RCLONE_CONFIG_R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      RCLONE_CONFIG_R2_ENDPOINT: https://${{ secrets.CLOUDFLARE_ACCOUNT_ID }}.r2.cloudflarestorage.com
+      RCLONE_CONFIG_R2_NO_CHECK_BUCKET: "true"
+      BUCKET: ${{ secrets.R2_BUCKET }}
+    steps:
+      - name: Baixar els scripts privats
+        env: { TOKEN: '${{ secrets.SCRIPTS_TOKEN }}' }
+        run: |
+          for i in 1 2 3; do
+            git clone -q --depth 1 "https://x-access-token:${TOKEN}@github.com/Tempestesscatt/Scripts.git" scripts && break
+            sleep 10
+          done
+          [ -d scripts ] || { echo "No s'han pogut baixar els scripts"; exit 1; }
+          rm -rf scripts/.git
+
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.11', cache: pip, cache-dependency-path: scripts/radar_visor.py }
+
+      - name: Instal·lar dependències
+        run: |
+          python3 -m pip install -q --retries 5 numpy h5py pyproj pillow requests
+          curl -fsSL https://rclone.org/install.sh | sudo bash > /dev/null
+
+      - name: Manifest anterior
+        env: { KEY: '${{ secrets.ENCRYPT_KEY }}' }
+        run: |
+          mkdir -p "$RADAR_OUT_DIR"
+          if rclone copyto "r2:$BUCKET/$DESTI/manifest_radar.json.enc" /tmp/m.enc 2>/dev/null; then
+            openssl enc -d -aes-256-cbc -pass env:KEY -in /tmp/m.enc -out "$RADAR_OUT_DIR/manifest_radar.json" \
+              && echo "Manifest anterior recuperat" || echo "No s'ha pogut obrir el manifest anterior"
+          else
+            echo "No hi ha manifest anterior: es comença de zero"
+          fi
+
+      - name: Generar el radar
+        env:
+          METEOGATE_API_KEY: ${{ secrets.METEOGATE_API_KEY }}
+          RADAR_MAX_NOUS: ${{ inputs.max_nous }}
+        run: |
+          [[ "${RADAR_MAX_NOUS:-6}" =~ ^[0-9]{1,3}$ ]] || { echo "max_nous no vàlid"; exit 1; }
+          cd scripts && python3 radar_visor.py
+
+      - name: Xifrar i pujar
+        env: { KEY: '${{ secrets.ENCRYPT_KEY }}' }
+        run: |
+          cd "$RADAR_OUT_DIR"
+          rm -f esborrar.txt
+          for f in *.png manifest_radar.json; do
+            [ -f "$f" ] && openssl enc -aes-256-cbc -salt -pass env:KEY -in "$f" -out "$f.enc" && rm "$f"
+          done
+          mkdir -p /tmp/frames && mv radar_dbz_*.png.enc /tmp/frames/ 2>/dev/null || true
+          n=$(ls /tmp/frames | wc -l)
+          echo "Frames nous: $n"
+          [ "$n" -gt 0 ] && rclone copy /tmp/frames "r2:$BUCKET/$DESTI" --transfers 16 --stats-one-line
+          rclone copyto manifest_radar.json.enc "r2:$BUCKET/$DESTI/manifest_radar.json.enc"
+          rclone delete "r2:$BUCKET/$DESTI" --min-age 26h --include "radar_dbz_*.png.enc" || true

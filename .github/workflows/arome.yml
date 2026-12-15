@@ -21,7 +21,7 @@ env:
   ISOLINIES_DERIVATS: "suau"
 
 jobs:
-  # ═══════════════════════ Superfície i outlooks ═══════════════════════
+  # ═══════════════════════ Superfície ═══════════════════════
   png_sfc:
     runs-on: ubuntu-latest
     timeout-minutes: 350
@@ -40,13 +40,8 @@ jobs:
         run: |
           mkdir -p "$IMATGES_DIR"
           cd scripts
-          for s in arome_sfc_png.py outbrakpngs.py; do
-            sed -i -E 's|^IMATGES_DIR = .*|IMATGES_DIR = Path(os.environ["IMATGES_DIR"])|' "$s"
-          done
+          sed -i -E 's|^IMATGES_DIR = .*|IMATGES_DIR = Path(os.environ["IMATGES_DIR"])|' arome_sfc_png.py
           bash ../.github/executar.sh arome_sfc_png.py
-      - name: Generar outlooks (opcional)
-        continue-on-error: true
-        run: cd scripts && bash ../.github/executar.sh outbrakpngs.py
       - name: Comprovar
         run: '[ -f "$IMATGES_DIR/manifest.json" ] || { echo "Falta manifest.json"; exit 1; }'
       - name: Empaquetar xifrat
@@ -146,7 +141,7 @@ jobs:
         env: { ARTIFACT_KEY: '${{ secrets.ARTIFACT_KEY }}' }
         run: |
           mkdir -p /tmp/manifest
-          for f in manifest.json info_run.json manifest_outlook.json; do
+          for f in manifest.json info_run.json; do
             [ -f "$IMATGES_DIR/$f" ] && cp "$IMATGES_DIR/$f" /tmp/manifest/
           done
           bash .github/paquet.sh tancar /tmp/manifest manifest.enc
