@@ -17,10 +17,8 @@ on:
         description: 'Hores de previsió (buit = 51). Per a proves ràpides, p. ex. 15'
         required: false
         default: ''
-  # Horari desactivat fins que hi hagi tots els secrets i una primera prova a mà bona.
-  # Per activar-lo, treu els # de les dues línies següents.
-  # schedule:
-  #   - cron: '20 4,10,16,22 * * *'
+  schedule:
+    - cron: '20 4,10,16,22 * * *'
 
 permissions:
   contents: read
