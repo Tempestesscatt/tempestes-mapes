@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Executa un script de Python privat. Si falla, només es veu el missatge d'error,
-# no les línies de codi (el registre d'aquest repositori és públic).
 set -euo pipefail
 script="$1"; shift
 python3 -c '

@@ -1,5 +1,5 @@
 name: Preparar scripts AROME
-description: Baixa els scripts privats, instal·la Python i posa la clau de l'API a configNE.json
+description: Prepara l'entorn
 
 inputs:
   token:

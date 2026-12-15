@@ -1,15 +1,5 @@
 name: AROME a R2
 
-# Genera els mapes AROME amb els scripts privats i els puja xifrats a R2.
-# El servidor de TEMPESTES.CAT els agafa de R2 i decideix qui els pot veure.
-#
-# Repositori PÚBLIC: tot el que s'imprimeix aquí ho pot llegir qualsevol.
-#  - Els scripts i la clau de l'API només existeixen dins de la màquina de GitHub.
-#  - Els fitxers entre feines van xifrats amb ARTIFACT_KEY (que no surt enlloc més)
-#    i s'esborren al cap d'un dia.
-#  - Els errors de Python només mostren el missatge, no el codi.
-#  - Només s'engega per horari o a mà: mai per pull requests de fora.
-
 on:
   workflow_dispatch:
     inputs:
@@ -188,7 +178,6 @@ jobs:
       - name: Xifrar per al visor
         env: { KEY: '${{ secrets.ENCRYPT_KEY }}' }
         run: |
-          # info_run.json va sense xifrar (és públic); la resta amb la clau del visor
           [ -f /tmp/publicar/ne/info_run.json ] && mv /tmp/publicar/ne/info_run.json /tmp/publicar/info_run.json
           for d in /tmp/publicar/ne /tmp/publicar/der; do
             [ -d "$d" ] || continue
@@ -210,8 +199,6 @@ jobs:
           RCLONE_CONFIG_R2_NO_CHECK_BUCKET: "true"
           BUCKET: ${{ secrets.R2_BUCKET }}
         run: |
-          # "sync" deixa a R2 exactament el run nou i esborra el que ja no hi és,
-          # perquè l'espai no creixi. Si el run ha sortit massa petit, no s'esborra res.
           pujar() {
             local origen="$1" desti="$2" n
             n=$(find "$origen" -type f | wc -l)
@@ -225,7 +212,6 @@ jobs:
           pujar /tmp/publicar/ne arome/web_data_NE/imatges
           if [ -d /tmp/publicar/der ]; then pujar /tmp/publicar/der arome/web_data_derivats/imatges; fi
 
-  # GitHub atura els horaris dels repositoris públics sense canvis durant 60 dies.
   mantenir_actiu:
     if: github.event_name == 'schedule'
     runs-on: ubuntu-latest
