@@ -4,9 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       max_nous:
-        description: 'Frames nous com a màxim (6 normal; 72 per omplir 12 hores)'
+        description: 'Frames nous com a màxim (6 normal; 30 per omplir hores enrere)'
         required: false
         default: '6'
+      refer:
+        description: 'Tornar a fer les imatges des de zero (no fa cas del manifest anterior)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -23,9 +27,10 @@ env:
 jobs:
   radar:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
     env:
       RADAR_OUT_DIR: ${{ github.workspace }}/out
+      RADAR_PREV_DIR: ${{ github.workspace }}/prev
       RCLONE_CONFIG_R2_TYPE: s3
       RCLONE_CONFIG_R2_PROVIDER: Cloudflare
       RCLONE_CONFIG_R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -52,11 +57,19 @@ jobs:
           python3 -m pip install -q --retries 5 numpy h5py pyproj pillow requests
           curl -fsSL https://rclone.org/install.sh | sudo bash > /dev/null
 
-      - name: Manifest anterior
+      - name: Manifest i reflectivitat anteriors
         env: { KEY: '${{ secrets.ENCRYPT_KEY }}' }
         run: |
-          mkdir -p "$RADAR_OUT_DIR"
-          if rclone copyto "r2:$BUCKET/$DESTI/manifest_radar.json.enc" /tmp/m.enc 2>/dev/null; then
+          mkdir -p "$RADAR_OUT_DIR" "$RADAR_PREV_DIR"
+          # Reflectivitat de les últimes 25 h: per calcular la pluja acumulada
+          rclone copy "r2:$BUCKET/$DESTI" /tmp/prev --include "radar_dbz_*.png.enc" --max-age 25h --transfers 32 2>/dev/null || true
+          for f in /tmp/prev/*.enc; do
+            [ -f "$f" ] && openssl enc -d -aes-256-cbc -pass env:KEY -in "$f" -out "$RADAR_PREV_DIR/$(basename "$f" .enc)" 2>/dev/null
+          done
+          echo "Reflectivitat anterior: $(ls "$RADAR_PREV_DIR" | wc -l) imatges"
+          if [ "${{ inputs.refer }}" = "true" ]; then
+            echo "Es tornen a fer les imatges des de zero"
+          elif rclone copyto "r2:$BUCKET/$DESTI/manifest_radar.json.enc" /tmp/m.enc 2>/dev/null; then
             openssl enc -d -aes-256-cbc -pass env:KEY -in /tmp/m.enc -out "$RADAR_OUT_DIR/manifest_radar.json" \
               && echo "Manifest anterior recuperat" || echo "No s'ha pogut obrir el manifest anterior"
           else
@@ -69,6 +82,7 @@ jobs:
           RADAR_MAX_NOUS: ${{ inputs.max_nous }}
         run: |
           [[ "${RADAR_MAX_NOUS:-6}" =~ ^[0-9]{1,3}$ ]] || { echo "max_nous no vàlid"; exit 1; }
+          export RADAR_HORES=24
           cd scripts && python3 radar_visor.py
 
       - name: Xifrar i pujar
@@ -77,11 +91,11 @@ jobs:
           cd "$RADAR_OUT_DIR"
           rm -f esborrar.txt
           for f in *.png manifest_radar.json; do
-            [ -f "$f" ] && openssl enc -aes-256-cbc -salt -pass env:KEY -in "$f" -out "$f.enc" && rm "$f"
+            [ -f "$f" ] && openssl enc -aes-256-cbc -salt -pass env:KEY -in "$f" -out "$f.enc" 2>/dev/null && rm "$f"
           done
-          mkdir -p /tmp/frames && mv radar_dbz_*.png.enc /tmp/frames/ 2>/dev/null || true
+          mkdir -p /tmp/frames && mv radar_*.png.enc /tmp/frames/ 2>/dev/null || true
           n=$(ls /tmp/frames | wc -l)
           echo "Frames nous: $n"
           [ "$n" -gt 0 ] && rclone copy /tmp/frames "r2:$BUCKET/$DESTI" --transfers 16 --stats-one-line
           rclone copyto manifest_radar.json.enc "r2:$BUCKET/$DESTI/manifest_radar.json.enc"
-          rclone delete "r2:$BUCKET/$DESTI" --min-age 26h --include "radar_dbz_*.png.enc" || true
+          rclone delete "r2:$BUCKET/$DESTI" --min-age 26h --include "radar_*.png.enc" || true
