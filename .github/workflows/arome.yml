@@ -12,6 +12,11 @@ name: AROME a R2
 
 on:
   workflow_dispatch:
+    inputs:
+      hores:
+        description: 'Hores de previsió (buit = 51). Per a proves ràpides, p. ex. 15'
+        required: false
+        default: ''
   # Horari desactivat fins que hi hagi tots els secrets i una primera prova a mà bona.
   # Per activar-lo, treu els # de les dues línies següents.
   # schedule:
@@ -43,6 +48,7 @@ jobs:
         with:
           token: ${{ secrets.SCRIPTS_TOKEN }}
           api_key: ${{ secrets.AROME_API_KEY }}
+          hores: ${{ inputs.hores }}
           paquets: numpy requests tifffile scipy xarray cfgrib eccodes meteofetch matplotlib pillow shapely pyproj cartopy
       - name: Generar SFC
         run: |
@@ -76,6 +82,7 @@ jobs:
         with:
           token: ${{ secrets.SCRIPTS_TOKEN }}
           api_key: ${{ secrets.AROME_API_KEY }}
+          hores: ${{ inputs.hores }}
           paquets: numpy requests scipy xarray cfgrib eccodes meteofetch matplotlib pillow msgpack
       - name: Generar 3D
         run: |
@@ -103,6 +110,7 @@ jobs:
         with:
           token: ${{ secrets.SCRIPTS_TOKEN }}
           api_key: ${{ secrets.AROME_API_KEY }}
+          hores: ${{ inputs.hores }}
           paquets: numpy requests scipy xarray cfgrib eccodes meteofetch matplotlib pillow tifffile
       - name: Generar derivats
         run: |
@@ -131,6 +139,7 @@ jobs:
         with:
           token: ${{ secrets.SCRIPTS_TOKEN }}
           api_key: ${{ secrets.AROME_API_KEY }}
+          hores: ${{ inputs.hores }}
           paquets: requests
       - uses: actions/download-artifact@v4
         with: { pattern: '{sfc,3d}', path: art, merge-multiple: true }

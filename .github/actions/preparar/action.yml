@@ -11,6 +11,10 @@ inputs:
   paquets:
     description: Paquets de pip
     required: true
+  hores:
+    description: Hores de previsió (buit = les del script, 51)
+    required: false
+    default: ''
 
 runs:
   using: composite
@@ -53,3 +57,13 @@ runs:
         cfg['api_key'] = os.environ['AROME_API_KEY']
         json.dump(cfg, open(p, 'w', encoding='utf-8'), indent=2)
         EOF
+
+    - name: Hores de previsió (només per a proves ràpides)
+      if: ${{ inputs.hores != '' }}
+      shell: bash
+      env:
+        HORES: ${{ inputs.hores }}
+      run: |
+        [[ "$HORES" =~ ^[0-9]{1,2}$ ]] || { echo "Hores no vàlides"; exit 1; }
+        sed -i -E "s/^TOTAL_HORES = .*/TOTAL_HORES = $HORES/" scripts/*.py
+        echo "Previsió limitada a $HORES hores"
