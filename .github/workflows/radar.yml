@@ -30,7 +30,6 @@ jobs:
     timeout-minutes: 45
     env:
       RADAR_OUT_DIR: ${{ github.workspace }}/out
-      RADAR_PREV_DIR: ${{ github.workspace }}/prev
       RCLONE_CONFIG_R2_TYPE: s3
       RCLONE_CONFIG_R2_PROVIDER: Cloudflare
       RCLONE_CONFIG_R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -57,16 +56,10 @@ jobs:
           python3 -m pip install -q --retries 5 numpy h5py pyproj pillow requests
           curl -fsSL https://rclone.org/install.sh | sudo bash > /dev/null
 
-      - name: Manifest i reflectivitat anteriors
+      - name: Manifest anterior
         env: { KEY: '${{ secrets.ENCRYPT_KEY }}' }
         run: |
-          mkdir -p "$RADAR_OUT_DIR" "$RADAR_PREV_DIR"
-          # Reflectivitat de les últimes 25 h: per calcular la pluja acumulada
-          rclone copy "r2:$BUCKET/$DESTI" /tmp/prev --include "radar_dbz_*.png.enc" --max-age 25h --transfers 32 2>/dev/null || true
-          for f in /tmp/prev/*.enc; do
-            [ -f "$f" ] && openssl enc -d -aes-256-cbc -pass env:KEY -in "$f" -out "$RADAR_PREV_DIR/$(basename "$f" .enc)" 2>/dev/null
-          done
-          echo "Reflectivitat anterior: $(ls "$RADAR_PREV_DIR" | wc -l) imatges"
+          mkdir -p "$RADAR_OUT_DIR"
           if [ "${{ inputs.refer }}" = "true" ]; then
             echo "Es tornen a fer les imatges des de zero"
           elif rclone copyto "r2:$BUCKET/$DESTI/manifest_radar.json.enc" /tmp/m.enc 2>/dev/null; then
