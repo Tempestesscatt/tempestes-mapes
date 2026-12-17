@@ -106,6 +106,55 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: derivats, path: derivats.enc, retention-days: 1, compression-level: 0 }
 
+  # ═══════════ Variables extra dels plans de pagament (van al servidor, no a R2) ═══════════
+  # Es calculen a partir dels sondejos del job 3D. El paquet es xifra amb la clau pública
+  # del servidor (.github/extres_pub.pem): el servidor el va a buscar i només ell el pot obrir.
+  png_extres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    needs: png_3d
+    continue-on-error: true
+    env:
+      IMATGES_DIR: ${{ github.workspace }}/out/extres
+      ENTRADA_DIR: ${{ github.workspace }}/in
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: .github }
+      - uses: ./.github/actions/preparar
+        with:
+          token: ${{ secrets.SCRIPTS_TOKEN }}
+          api_key: ${{ secrets.AROME_API_KEY }}
+          hores: ${{ inputs.hores }}
+          paquets: numpy scipy matplotlib pillow msgpack
+      - uses: actions/download-artifact@v4
+        with: { name: 3d, path: art }
+      - name: Treure els sondejos
+        env: { ARTIFACT_KEY: '${{ secrets.ARTIFACT_KEY }}' }
+        run: |
+          mkdir -p "$ENTRADA_DIR"
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:ARTIFACT_KEY -in art/3d.enc \
+            | tar -C "$ENTRADA_DIR" -xf - --wildcards './sondeig_*.msgpack.gz'
+          rm -rf art
+          echo "Sondejos: $(ls "$ENTRADA_DIR" | grep -vc '_r[0-9]')"
+      - name: Generar variables extra
+        run: |
+          cd scripts
+          bash ../.github/executar.sh arome_extres_png.py
+      - name: Xifrar (visor + clau del servidor)
+        env: { KEY: '${{ secrets.ENCRYPT_KEY }}' }
+        run: |
+          find "$IMATGES_DIR" -type f ! -name '*.enc' -print0 | xargs -0 -P 4 -I{} sh -c \
+            'openssl enc -aes-256-cbc -salt -pass env:KEY -in "$1" -out "$1.enc" && rm "$1"' _ {}
+          [ -f "$IMATGES_DIR/manifest.json.enc" ] || { echo "Falta el manifest"; exit 1; }
+          mkdir -p paquet
+          openssl rand -hex 32 > k.txt
+          openssl pkeyutl -encrypt -pubin -inkey .github/extres_pub.pem -pkeyopt rsa_padding_mode:oaep -in k.txt -out paquet/clau.bin
+          tar -C "$IMATGES_DIR" -cf - . | openssl enc -aes-256-cbc -pbkdf2 -iter 100000 -salt -pass file:k.txt -out paquet/dades.enc
+          rm -f k.txt
+          ls -la paquet
+      - uses: actions/upload-artifact@v4
+        with: { name: extres, path: paquet/, retention-days: 1, compression-level: 0 }
+
   # ═══════════════════════ Manifest i info del run ═══════════════════════
   manifest:
     runs-on: ubuntu-latest
@@ -158,7 +207,7 @@ jobs:
       - uses: actions/checkout@v4
         with: { sparse-checkout: .github }
       - uses: actions/download-artifact@v4
-        with: { path: art, merge-multiple: true }
+        with: { pattern: '{sfc,3d,derivats,manifest}', path: art, merge-multiple: true }
       - name: Desxifrar els paquets
         env: { ARTIFACT_KEY: '${{ secrets.ARTIFACT_KEY }}' }
         run: |
