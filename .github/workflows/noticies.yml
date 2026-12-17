@@ -1,0 +1,46 @@
+name: Notícia del temps
+
+# L'engega el servidor a les 01:15 i les 13:15 UTC. El servidor recull l'artefacte «previsio».
+on:
+  workflow_dispatch:
+    inputs:
+      objectiu:
+        description: 'Hora UTC (p. ex. 2026-12-17T12). Buit = la propera 00/12'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: noticies
+  cancel-in-progress: true
+
+env:
+  PYTHONUNBUFFERED: "1"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+
+jobs:
+  previsio:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: .github }
+      - uses: ./.github/actions/preparar
+        with:
+          token: ${{ secrets.SCRIPTS_TOKEN }}
+          api_key: ${{ secrets.AROME_API_KEY }}
+          paquets: numpy scipy matplotlib requests eccodes cartopy pillow
+      - name: Generar la notícia
+        env: { OBJECTIU: '${{ inputs.objectiu }}' }
+        run: |
+          cd scripts
+          if [ -n "$OBJECTIU" ]; then
+            python3 noticies_auto.py --sortida ../previsio --objectiu "$OBJECTIU"
+          else
+            python3 noticies_auto.py --sortida ../previsio
+          fi
+          ls -la ../previsio
+      - uses: actions/upload-artifact@v4
+        with: { name: previsio, path: previsio/, retention-days: 2 }
